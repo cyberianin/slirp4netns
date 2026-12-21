@@ -80,22 +80,16 @@ static void free_sandbox_mount(gpointer data)
     g_free(mount);
 }
 
-static bool mount_in_tree(GPtrArray *mounts, struct sandbox_mount *entry,
+static bool mount_in_tree(GHashTable *by_id, struct sandbox_mount *entry,
                           unsigned long root_id)
 {
-    guint depth, i;
-    for (depth = 0; depth < mounts->len; depth++) {
+    guint depth, count = g_hash_table_size(by_id);
+    for (depth = 0; entry && depth < count; depth++) {
         if (entry->id == root_id)
             return true;
-        for (i = 0; i < mounts->len; i++) {
-            struct sandbox_mount *parent = g_ptr_array_index(mounts, i);
-            if (parent->id == entry->parent) {
-                entry = parent;
-                break;
-            }
-        }
-        if (i == mounts->len)
+        if (entry->id == entry->parent)
             break;
+        entry = g_hash_table_lookup(by_id, GSIZE_TO_POINTER(entry->parent));
     }
     return false;
 }
@@ -103,16 +97,19 @@ static bool mount_in_tree(GPtrArray *mounts, struct sandbox_mount *entry,
 /* Read and validate the entire private mount tree before modifying it. */
 static GPtrArray *read_mount_tree(const char *path, bool readonly)
 {
-    static const struct { const char *name; unsigned long flag; } options[] = {
-        { "nosuid", MS_NOSUID }, { "nodev", MS_NODEV },
-        { "noexec", MS_NOEXEC }, { "noatime", MS_NOATIME },
-        { "nodiratime", MS_NODIRATIME }, { "relatime", MS_RELATIME },
+    static const struct {
+        const char *name;
+        unsigned long flag;
+    } options[] = {
+        { "nosuid", MS_NOSUID },           { "nodev", MS_NODEV },
+        { "noexec", MS_NOEXEC },           { "noatime", MS_NOATIME },
+        { "nodiratime", MS_NODIRATIME },   { "relatime", MS_RELATIME },
         { "strictatime", MS_STRICTATIME }, { "nosymfollow", MS_NOSYMFOLLOW },
     };
     char *root = realpath(path, NULL), *line = NULL;
     size_t line_len = 0;
     FILE *mountinfo;
-    GHashTable *seen;
+    GHashTable *seen, *by_id;
     GPtrArray *mounts, *tree;
     unsigned long root_id;
     int saved_errno, found_root = 0;
@@ -126,6 +123,7 @@ static GPtrArray *read_mount_tree(const char *path, bool readonly)
     mounts = g_ptr_array_new_with_free_func(free_sandbox_mount);
     tree = g_ptr_array_new_with_free_func(free_sandbox_mount);
     seen = g_hash_table_new(g_str_hash, g_str_equal);
+    by_id = g_hash_table_new(g_direct_hash, g_direct_equal);
     mountinfo = fopen("/proc/self/mountinfo", "re");
     if (!mountinfo)
         goto out;
@@ -159,7 +157,14 @@ static GPtrArray *read_mount_tree(const char *path, bool readonly)
         mount->path = mountpoint;
         mount->flags = flags;
         mount->readonly = hasmntopt(&entry, "ro") != NULL;
+        if (g_hash_table_contains(by_id, GSIZE_TO_POINTER(mount->id))) {
+            free_sandbox_mount(mount);
+            g_strfreev(fields);
+            errno = EINVAL;
+            goto out;
+        }
         g_ptr_array_add(mounts, mount);
+        g_hash_table_insert(by_id, GSIZE_TO_POINTER(mount->id), mount);
         g_strfreev(fields);
     }
     if (!feof(mountinfo)) {
@@ -169,7 +174,7 @@ static GPtrArray *read_mount_tree(const char *path, bool readonly)
     }
     for (guint i = 0; i < mounts->len; i++) {
         struct sandbox_mount *mount = g_ptr_array_index(mounts, i), *copy;
-        if (!mount_in_tree(mounts, mount, root_id))
+        if (!mount_in_tree(by_id, mount, root_id))
             continue;
         if (mount->id == root_id && strcmp(mount->path, root) == 0)
             found_root = 1;
@@ -201,6 +206,7 @@ finish:
     free(line);
     free(root);
     g_hash_table_destroy(seen);
+    g_hash_table_destroy(by_id);
     g_ptr_array_free(mounts, TRUE);
     if (saved_errno) {
         g_ptr_array_free(tree, TRUE);
@@ -258,7 +264,8 @@ static int make_mount_readonly_recursive(const char *path)
         return 0;
     if (errno != ENOSYS) {
         if (errno == EPERM) {
-            fprintf(stderr, "mount_setattr denied (check permissions or seccomp)\n");
+            fprintf(stderr,
+                    "mount_setattr denied (check permissions or seccomp)\n");
             errno = EPERM;
         }
         return -1;
