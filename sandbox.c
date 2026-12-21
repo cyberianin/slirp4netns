@@ -103,10 +103,13 @@ static bool mount_in_tree(GPtrArray *mounts, struct sandbox_mount *entry,
 /* Read and validate the entire private mount tree before modifying it. */
 static GPtrArray *read_mount_tree(const char *path, bool readonly)
 {
-    static const struct { const char *name; unsigned long flag; } options[] = {
-        { "nosuid", MS_NOSUID }, { "nodev", MS_NODEV },
-        { "noexec", MS_NOEXEC }, { "noatime", MS_NOATIME },
-        { "nodiratime", MS_NODIRATIME }, { "relatime", MS_RELATIME },
+    static const struct {
+        const char *name;
+        unsigned long flag;
+    } options[] = {
+        { "nosuid", MS_NOSUID },           { "nodev", MS_NODEV },
+        { "noexec", MS_NOEXEC },           { "noatime", MS_NOATIME },
+        { "nodiratime", MS_NODIRATIME },   { "relatime", MS_RELATIME },
         { "strictatime", MS_STRICTATIME }, { "nosymfollow", MS_NOSYMFOLLOW },
     };
     char *root = realpath(path, NULL), *line = NULL;
@@ -258,7 +261,8 @@ static int make_mount_readonly_recursive(const char *path)
         return 0;
     if (errno != ENOSYS) {
         if (errno == EPERM) {
-            fprintf(stderr, "mount_setattr denied (check permissions or seccomp)\n");
+            fprintf(stderr,
+                    "mount_setattr denied (check permissions or seccomp)\n");
             errno = EPERM;
         }
         return -1;
