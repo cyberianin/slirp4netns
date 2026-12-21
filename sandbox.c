@@ -2,9 +2,11 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <mntent.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/prctl.h>
@@ -14,6 +16,117 @@
 #include <sys/stat.h>
 
 #include <glib.h>
+
+#ifndef MS_NOSYMFOLLOW
+#define MS_NOSYMFOLLOW 256
+#endif
+
+static int path_in_directory(const char *path, const char *directory)
+{
+    size_t len = strlen(directory);
+    return strncmp(path, directory, len) == 0 &&
+           (path[len] == '\0' || path[len] == '/');
+}
+
+/* Old kernels cannot change a bind mount tree in one operation. Read the
+ * mount table before pivot_root and remount each descendant, keeping its
+ * existing per-mount restrictions. The mount namespace is already private. */
+static int make_mount_readonly_legacy(const char *path)
+{
+    static const struct { const char *name; unsigned long flag; } options[] = {
+        { "nosuid", MS_NOSUID }, { "nodev", MS_NODEV },
+        { "noexec", MS_NOEXEC }, { "noatime", MS_NOATIME },
+        { "nodiratime", MS_NODIRATIME }, { "relatime", MS_RELATIME },
+        { "strictatime", MS_STRICTATIME }, { "nosymfollow", MS_NOSYMFOLLOW },
+    };
+    char *root = realpath(path, NULL), *line = NULL;
+    size_t line_len = 0;
+    FILE *mountinfo;
+    GHashTable *seen;
+    int ret = -1, saved_errno, found_root = 0;
+
+    if (!root)
+        return -1;
+    seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    mountinfo = fopen("/proc/self/mountinfo", "re");
+    if (!mountinfo)
+        goto out;
+    while (getline(&line, &line_len, mountinfo) >= 0) {
+        char **fields = g_strsplit(line, " ", 7);
+        char *mountpoint;
+        struct mntent entry = { 0 };
+        unsigned long flags = MS_REMOUNT | MS_BIND | MS_RDONLY;
+        size_t i;
+
+        if (g_strv_length(fields) < 6) {
+            g_strfreev(fields);
+            errno = EINVAL;
+            goto out;
+        }
+        mountpoint = g_strcompress(fields[4]);
+        if (!path_in_directory(mountpoint, root)) {
+            g_free(mountpoint);
+            g_strfreev(fields);
+            continue;
+        }
+        /* Fail closed for stacked mounts: a path identifies only the top. */
+        if (g_hash_table_contains(seen, mountpoint)) {
+            g_free(mountpoint);
+            g_strfreev(fields);
+            errno = EBUSY;
+            goto out;
+        }
+        g_hash_table_add(seen, mountpoint);
+        entry.mnt_opts = fields[5];
+        for (i = 0; i < sizeof(options) / sizeof(options[0]); i++)
+            if (hasmntopt(&entry, options[i].name))
+                flags |= options[i].flag;
+        if (strcmp(mountpoint, root) == 0)
+            found_root = 1;
+        if (mount(NULL, mountpoint, NULL, flags, NULL) < 0) {
+            g_strfreev(fields);
+            goto out;
+        }
+        g_strfreev(fields);
+    }
+    if (ferror(mountinfo))
+        goto out;
+    if (!found_root) {
+        errno = EINVAL;
+        goto out;
+    }
+    ret = 0;
+out:
+    saved_errno = errno;
+    if (mountinfo)
+        fclose(mountinfo);
+    free(line);
+    free(root);
+    g_hash_table_destroy(seen);
+    errno = saved_errno;
+    return ret;
+}
+
+/* mount_setattr(2) changes the whole bind mount tree in one operation.
+ * Define the ABI locally for builds with older kernel headers. */
+struct sandbox_mount_attr {
+    uint64_t attr_set;
+    uint64_t attr_clr;
+    uint64_t propagation;
+    uint64_t userns_fd;
+};
+
+static int make_mount_readonly_recursive(const char *path)
+{
+#ifdef __NR_mount_setattr
+    struct sandbox_mount_attr attr = { .attr_set = 0x00000001ULL };
+    /* AT_RECURSIVE = 0x8000, MOUNT_ATTR_RDONLY = 0x00000001. */
+    if (syscall(__NR_mount_setattr, AT_FDCWD, path, 0x8000, &attr,
+                sizeof(attr)) == 0)
+        return 0;
+#endif
+    return make_mount_readonly_legacy(path);
+}
 
 static int add_mount(const char *from, const char *to)
 {
@@ -45,6 +158,12 @@ static int add_mount(const char *from, const char *to)
         fprintf(stderr, "cannot remount ro %s\n", to);
         return ret;
     }
+    ret = make_mount_readonly_recursive(to);
+    if (ret < 0) {
+        fprintf(stderr, "cannot recursively remount ro %s: %s\n", to,
+                strerror(errno));
+        return ret;
+    }
     return 0;
 }
 
@@ -55,8 +174,8 @@ static int bind_escaped_resolv_conf(const char *root)
     char *real_resolv = realpath("/etc/resolv.conf", NULL);
 
     /* Doesn't exist or is not an escaping symlink */
-    if (real_resolv == NULL || g_str_has_prefix(real_resolv, "/etc") ||
-        g_str_has_prefix(real_resolv, "/run")) {
+    if (real_resolv == NULL || path_in_directory(real_resolv, "/etc") ||
+        path_in_directory(real_resolv, "/run")) {
         free(real_resolv);
         return 0;
     }
@@ -115,7 +234,7 @@ int create_sandbox()
         fprintf(stderr, "cannot unshare new mount namespace\n");
         return ret;
     }
-    ret = mount("", "/", "", MS_PRIVATE, NULL);
+    ret = mount("", "/", "", MS_PRIVATE | MS_REC, NULL);
     if (ret < 0) {
         fprintf(stderr, "cannot remount / private\n");
         return ret;
