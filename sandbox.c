@@ -38,13 +38,66 @@ static int path_in_directory(const char *path, const char *directory)
 struct sandbox_mount {
     char *path;
     unsigned long flags;
+    unsigned long id;
+    unsigned long parent;
+    bool readonly;
 };
+
+static int mount_id_for_path(const char *path, unsigned long *id)
+{
+    char name[64], line[128];
+    int fd = open(path, O_PATH | O_CLOEXEC), ret = -1, saved_errno;
+    FILE *info;
+
+    if (fd < 0)
+        return -1;
+    snprintf(name, sizeof(name), "/proc/self/fdinfo/%d", fd);
+    info = fopen(name, "re");
+    if (!info)
+        goto out;
+    while (fgets(line, sizeof(line), info)) {
+        if (sscanf(line, "mnt_id: %lu", id) == 1) {
+            ret = 0;
+            break;
+        }
+    }
+    if (ret < 0)
+        errno = EIO;
+    saved_errno = errno;
+    fclose(info);
+    errno = saved_errno;
+out:
+    saved_errno = errno;
+    close(fd);
+    errno = saved_errno;
+    return ret;
+}
 
 static void free_sandbox_mount(gpointer data)
 {
     struct sandbox_mount *mount = data;
     g_free(mount->path);
     g_free(mount);
+}
+
+static bool mount_in_tree(GPtrArray *mounts, struct sandbox_mount *entry,
+                          unsigned long root_id)
+{
+    guint depth, i;
+    for (depth = 0; depth < mounts->len; depth++) {
+        if (entry->id == root_id)
+            return true;
+        for (i = 0; i < mounts->len; i++) {
+            struct sandbox_mount *parent = g_ptr_array_index(mounts, i);
+            if (parent->id == entry->parent) {
+                entry = parent;
+                break;
+            }
+        }
+        if (i == mounts->len)
+            break;
+    }
+    return false;
 }
 
 /* Read and validate the entire private mount tree before modifying it. */
@@ -60,12 +113,18 @@ static GPtrArray *read_mount_tree(const char *path, bool readonly)
     size_t line_len = 0;
     FILE *mountinfo;
     GHashTable *seen;
-    GPtrArray *mounts;
+    GPtrArray *mounts, *tree;
+    unsigned long root_id;
     int saved_errno, found_root = 0;
 
     if (!root)
         return NULL;
+    if (mount_id_for_path(root, &root_id) < 0) {
+        free(root);
+        return NULL;
+    }
     mounts = g_ptr_array_new_with_free_func(free_sandbox_mount);
+    tree = g_ptr_array_new_with_free_func(free_sandbox_mount);
     seen = g_hash_table_new(g_str_hash, g_str_equal);
     mountinfo = fopen("/proc/self/mountinfo", "re");
     if (!mountinfo)
@@ -84,41 +143,49 @@ static GPtrArray *read_mount_tree(const char *path, bool readonly)
             goto out;
         }
         mountpoint = g_strcompress(fields[4]);
-        if (!path_in_directory(mountpoint, root)) {
-            g_free(mountpoint);
-            g_strfreev(fields);
-            continue;
-        }
-        /* Path-based remounts cannot safely address stacked mounts. */
-        if (!readonly && g_hash_table_contains(seen, mountpoint)) {
-            g_free(mountpoint);
-            g_strfreev(fields);
-            errno = EBUSY;
-            goto out;
-        }
         entry.mnt_opts = fields[5];
-        if (readonly && !hasmntopt(&entry, "ro")) {
-            g_free(mountpoint);
-            g_strfreev(fields);
-            errno = EROFS;
-            goto out;
-        }
         for (i = 0; i < sizeof(options) / sizeof(options[0]); i++)
             if (hasmntopt(&entry, options[i].name))
                 flags |= options[i].flag;
-        if (strcmp(mountpoint, root) == 0)
-            found_root = 1;
         mount = g_new0(struct sandbox_mount, 1);
+        if (sscanf(fields[0], "%lu", &mount->id) != 1 ||
+            sscanf(fields[1], "%lu", &mount->parent) != 1) {
+            g_free(mountpoint);
+            g_free(mount);
+            g_strfreev(fields);
+            errno = EINVAL;
+            goto out;
+        }
         mount->path = mountpoint;
         mount->flags = flags;
+        mount->readonly = hasmntopt(&entry, "ro") != NULL;
         g_ptr_array_add(mounts, mount);
-        g_hash_table_add(seen, mountpoint);
         g_strfreev(fields);
     }
     if (!feof(mountinfo)) {
         if (!errno)
             errno = EIO;
         goto out;
+    }
+    for (guint i = 0; i < mounts->len; i++) {
+        struct sandbox_mount *mount = g_ptr_array_index(mounts, i), *copy;
+        if (!mount_in_tree(mounts, mount, root_id))
+            continue;
+        if (mount->id == root_id && strcmp(mount->path, root) == 0)
+            found_root = 1;
+        if (!readonly && g_hash_table_contains(seen, mount->path)) {
+            errno = EBUSY;
+            goto out;
+        }
+        if (readonly && !mount->readonly) {
+            errno = EROFS;
+            goto out;
+        }
+        copy = g_new(struct sandbox_mount, 1);
+        *copy = *mount;
+        copy->path = g_strdup(mount->path);
+        g_ptr_array_add(tree, copy);
+        g_hash_table_add(seen, copy->path);
     }
     if (!found_root) {
         errno = EINVAL;
@@ -134,12 +201,13 @@ finish:
     free(line);
     free(root);
     g_hash_table_destroy(seen);
+    g_ptr_array_free(mounts, TRUE);
     if (saved_errno) {
-        g_ptr_array_free(mounts, TRUE);
-        mounts = NULL;
+        g_ptr_array_free(tree, TRUE);
+        tree = NULL;
     }
     errno = saved_errno;
-    return mounts;
+    return tree;
 }
 
 static int make_mount_readonly_legacy(const char *path)
