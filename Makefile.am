@@ -39,9 +39,10 @@ EXTRA_DIST = \
 	vendor/parson/parson.h
 
 # define specific commit if git available or it was replaced during git-archive creation
+export abs_srcdir
 COMMIT := $(shell V=$Format:%H$ ; \
 	expr match "$$V" ormat: >/dev/null \
-		&& (cd "$$abs_srcdir" && [ -d .git ] && git describe --always --abbrev=0 --dirty --exclude=\* || echo unknown) \
+		&& (cd "$$abs_srcdir" && ( [ -d .git ] || [ -f .git ] ) && git describe --always --abbrev=0 --dirty --exclude=\* || echo unknown) \
 		|| echo "$$V" )
 DEFINE_COMMIT = -DCOMMIT="\"$(COMMIT)\""
 
