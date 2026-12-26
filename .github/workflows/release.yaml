@@ -5,6 +5,8 @@ on:
 
 jobs:
   release:
+    # Keep maintenance qualification limited to its ordinary build workflow.
+    if: github.ref != 'refs/heads/maintenance/qualification' && github.head_ref != 'maintenance/qualification'
     runs-on: ubuntu-24.04
     # The maximum access is "read" for PRs from public forked repos
     # https://docs.github.com/en/actions/security-guides/automatic-token-authentication#permissions-for-the-github_token

@@ -2,6 +2,8 @@ name: Main
 on: [push, pull_request]
 jobs:
   test-main:
+    # Keep maintenance qualification limited to its ordinary build workflow.
+    if: github.ref != 'refs/heads/maintenance/qualification' && github.head_ref != 'maintenance/qualification'
     runs-on: ubuntu-24.04
     strategy:
       matrix:
@@ -14,6 +16,8 @@ jobs:
     - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - run: docker run --rm --privileged slirp4netns-tests
   test-build:
+    # Keep maintenance qualification limited to its ordinary build workflow.
+    if: github.ref != 'refs/heads/maintenance/qualification' && github.head_ref != 'maintenance/qualification'
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v7

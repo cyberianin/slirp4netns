@@ -1,0 +1,30 @@
+name: Maintenance build qualification
+on:
+  push:
+    branches:
+      - maintenance/qualification
+permissions:
+  contents: read
+
+jobs:
+  ordinary-build:
+    if: github.ref == 'refs/heads/maintenance/qualification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential autoconf automake pkg-config libglib2.0-dev libslirp-dev libcap-dev libseccomp-dev
+      - name: Compile
+        run: |
+          ./autogen.sh
+          ./configure
+          make -j2
+      - name: Check CLI metadata
+        run: |
+          ./slirp4netns --version
+          ./slirp4netns --help

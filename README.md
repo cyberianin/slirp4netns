@@ -190,16 +190,19 @@ The latest revision of slirp4netns is regularly benchmarked (`make benchmark`) o
 
 ## Install from source
 
+A Git checkout requires a C compiler, Make, Autoconf (2.69 or later),
+Automake (1.11.2 or later), and pkg-config in addition to the library headers.
+
 Build dependencies (`apt-get`):
 
 ```console
-$ sudo apt-get install libglib2.0-dev libslirp-dev libcap-dev libseccomp-dev
+$ sudo apt-get install build-essential autoconf automake pkg-config libglib2.0-dev libslirp-dev libcap-dev libseccomp-dev
 ```
 
 Build dependencies (`dnf`):
 
 ```console
-$ sudo dnf install glib2-devel libslirp-devel libcap-devel libseccomp-devel
+$ sudo dnf install gcc make autoconf automake pkgconf-pkg-config glib2-devel libslirp-devel libcap-devel libseccomp-devel
 ```
 
 Installation steps:
