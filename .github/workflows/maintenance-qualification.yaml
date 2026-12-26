@@ -25,8 +25,22 @@ jobs:
           ./configure
           make -j2
       - name: Check CLI metadata
+        shell: bash
         run: |
-          ./slirp4netns --version
+          set -euo pipefail
+          expected="$(git rev-parse HEAD)"
+          version="$(./slirp4netns --version)"
+          printf '%s\n' "$version"
+          actual=()
+          while IFS= read -r line; do
+            if [[ "$line" == "commit: "* ]]; then
+              actual+=("${line#commit: }")
+            fi
+          done <<< "$version"
+          if [[ "$expected" != "$GITHUB_SHA" ]] || (( ${#actual[@]} != 1 )) || [[ "${actual[0]}" != "$expected" ]]; then
+            echo "CLI build commit does not match the workflow revision"
+            exit 1
+          fi
           ./slirp4netns --help
       - name: Check source distribution manifest
         shell: bash
