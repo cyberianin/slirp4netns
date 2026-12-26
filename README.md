@@ -205,10 +205,19 @@ Build dependencies (`dnf`):
 $ sudo dnf install gcc make autoconf automake pkgconf-pkg-config glib2-devel libslirp-devel libcap-devel libseccomp-devel
 ```
 
-Installation steps:
+For a Git checkout or a GitHub-generated source archive that does not contain
+`configure`, first generate the build system:
 
 ```console
 $ ./autogen.sh
+```
+
+A source distribution created with `make dist` already contains `configure`,
+so skip `./autogen.sh` for that archive.
+
+Installation steps:
+
+```console
 $ ./configure --prefix=/usr
 $ make
 $ sudo make install
