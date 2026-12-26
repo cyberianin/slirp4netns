@@ -28,3 +28,41 @@ jobs:
         run: |
           ./slirp4netns --version
           ./slirp4netns --help
+      - name: Check source distribution manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          make dist
+          shopt -s nullglob
+          archives=(slirp4netns-*.tar.gz)
+          if (( ${#archives[@]} != 1 )); then
+            echo "Expected exactly one source distribution archive"
+            exit 1
+          fi
+          archive="${archives[0]}"
+          if [[ ! "$archive" =~ ^slirp4netns-[0-9][0-9A-Za-z.+_-]*\.tar\.gz$ || ! -f "$archive" || -L "$archive" ]]; then
+            echo "Unexpected source distribution archive"
+            exit 1
+          fi
+          prefix="${archive%.tar.gz}"
+          python3 - "$archive" "$prefix" <<'PYTHON'
+          import sys
+          import tarfile
+          from pathlib import PurePosixPath
+
+          archive, prefix = sys.argv[1:]
+          with tarfile.open(archive, "r:gz") as source:
+              members = source.getmembers()
+              for member in members:
+                  parts = PurePosixPath(member.name).parts
+                  if not parts or parts[0] != prefix or ".." in parts:
+                      raise SystemExit("Unexpected archive member: " + member.name)
+              for path in ("configure", "Makefile.in"):
+                  names = [m for m in members if m.name == f"{prefix}/{path}"]
+                  if len(names) != 1 or not names[0].isreg():
+                      raise SystemExit("Expected one regular archive entry: " + path)
+                  print(names[0].name)
+              included = any(m.name == f"{prefix}/autogen.sh" for m in members)
+              print("autogen.sh included:", included)
+          PYTHON
+          sha256sum -- "$archive"
