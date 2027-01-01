@@ -373,8 +373,8 @@ int do_slirp(int tapfd, int readyfd, int exitfd, const char *api_socket,
     if (api_socket != NULL) {
         /* Never retain a host directory descriptor across pivot_root:
          * openat is permitted by the sandbox's seccomp policy. */
-        if ((apifd = api_bindlisten(api_socket,
-                   cfg->enable_sandbox ? NULL : &api_owner)) < 0) {
+        if ((apifd = api_bindlisten(
+                 api_socket, cfg->enable_sandbox ? NULL : &api_owner)) < 0) {
             goto err;
         }
         if ((apictx = api_ctx_alloc(cfg)) == NULL) {

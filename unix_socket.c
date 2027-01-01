@@ -43,7 +43,8 @@ void unix_socket_cleanup(struct unix_socket_owner *owner)
     if (owner != NULL && owner->dirfd >= 0 && owner->inodefd >= 0 &&
         fstat(owner->dirfd, &dir) == 0 && trusted_directory(&dir) &&
         fstat(owner->inodefd, &owned) == 0 && S_ISSOCK(owned.st_mode) &&
-        fstatat(owner->dirfd, owner->name, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+        fstatat(owner->dirfd, owner->name, &current, AT_SYMLINK_NOFOLLOW) ==
+            0 &&
         S_ISSOCK(current.st_mode) && same_inode(&owned, &current)) {
         /* No atomic compare-and-unlink syscall exists. The directory
          * ownership requirement excludes unrelated users; operators must
@@ -96,8 +97,8 @@ int unix_socket_bindlisten(const char *path, int type,
             goto fail;
         }
         strcpy(owner->name, name);
-        if (fstatat(owner->dirfd, owner->name, &named,
-                    AT_SYMLINK_NOFOLLOW) == 0) {
+        if (fstatat(owner->dirfd, owner->name, &named, AT_SYMLINK_NOFOLLOW) ==
+            0) {
             errno = EADDRINUSE;
             goto fail;
         }
@@ -119,8 +120,8 @@ int unix_socket_bindlisten(const char *path, int type,
             errno = EAGAIN;
             goto fail;
         }
-        inodefd = openat(owner->dirfd, owner->name,
-                         O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        inodefd =
+            openat(owner->dirfd, owner->name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
         if (inodefd < 0)
             goto fail;
         if (fstat(inodefd, &owned) < 0 || !S_ISSOCK(owned.st_mode) ||
