@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <limits.h>
+#include <stdint.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sched.h>
@@ -587,13 +589,24 @@ static void options_destroy(struct options *options)
     }
 }
 
+static int parse_bounded_int(const char *text, int min, int max, int *out)
+{
+    char *end;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (errno || end == text || *end != '\0' || value < min || value > max)
+        return -1;
+    *out = (int)value;
+    return 0;
+}
+
 // * caller does not need to call options_init()
 // * caller needs to call options_destroy() after calling this function.
 // * this function calls exit() on an error.
 static void parse_args(int argc, char *const argv[], struct options *options)
 {
     int opt;
-    char *strtol_e = NULL;
+    int parsed;
     char *optarg_cidr = NULL;
     char *optarg_netns_type = NULL;
     char *optarg_userns_path = NULL;
@@ -650,29 +663,23 @@ static void parse_args(int argc, char *const argv[], struct options *options)
             options->do_config_network = true;
             break;
         case 'e':
-            errno = 0;
-            options->exit_fd = strtol(optarg, &strtol_e, 10);
-            if (errno || *strtol_e != '\0' || options->exit_fd < 0) {
+            if (parse_bounded_int(optarg, 0, INT_MAX, &options->exit_fd) < 0) {
                 fprintf(stderr, "exit-fd must be a non-negative integer\n");
                 goto error;
             }
             break;
         case 'r':
-            errno = 0;
-            options->ready_fd = strtol(optarg, &strtol_e, 10);
-            if (errno || *strtol_e != '\0' || options->ready_fd < 0) {
+            if (parse_bounded_int(optarg, 0, INT_MAX, &options->ready_fd) < 0) {
                 fprintf(stderr, "ready-fd must be a non-negative integer\n");
                 goto error;
             }
             break;
         case 'm':
-            errno = 0;
-            options->mtu = strtol(optarg, &strtol_e, 10);
-            if (errno || *strtol_e != '\0' || options->mtu <= 0 ||
-                options->mtu > 65521) {
+            if (parse_bounded_int(optarg, 1, 65521, &parsed) < 0) {
                 fprintf(stderr, "MTU must be a positive integer (< 65522)\n");
                 goto error;
             }
+            options->mtu = (unsigned int)parsed;
             break;
         case CIDR:
             optarg_cidr = optarg;
@@ -831,18 +838,15 @@ static void parse_args(int argc, char *const argv[], struct options *options)
     }
     if (!options->netns_type ||
         strcmp(options->netns_type, DEFAULT_NETNS_TYPE) == 0) {
-        errno = 0;
-        options->target_pid = strtol(argv[optind], &strtol_e, 10);
-        if (errno || *strtol_e != '\0' || options->target_pid <= 0) {
+        if (parse_bounded_int(argv[optind], 1, INT_MAX, &parsed) < 0) {
             fprintf(stderr, "PID must be a positive integer\n");
             goto error;
         }
+        options->target_pid = (pid_t)parsed;
     } else if (options->netns_type &&
                strcmp(options->netns_type, "tapfd") == 0) {
-        errno = 0;
-        options->tapfd = strtol(argv[optind], &strtol_e, 10);
-        if (errno || *strtol_e != '\0' || options->tapfd < 0) {
-            fprintf(stderr, "TAPFD must a file descriptor\n");
+        if (parse_bounded_int(argv[optind], 0, INT_MAX, &options->tapfd) < 0) {
+            fprintf(stderr, "TAPFD must be a file descriptor\n");
             goto error;
         }
     } else {
@@ -899,8 +903,7 @@ static int parse_cidr(struct in_addr *network, struct in_addr *netmask,
     rc = regcomp(&r, cidr_regex, REG_EXTENDED);
     if (rc != 0) {
         fprintf(stderr, "internal regex error\n");
-        rc = -1;
-        goto finish;
+        return -1;
     }
     rc = regexec(&r, cidr, nmatch, matches, 0);
     if (rc != 0) {
@@ -936,7 +939,7 @@ static int parse_cidr(struct in_addr *network, struct in_addr *netmask,
         rc = -1;
         goto finish;
     }
-    netmask->s_addr = htonl(~((1 << (32 - prefix)) - 1));
+    netmask->s_addr = htonl(UINT32_MAX << (32 - prefix));
     if ((network->s_addr & netmask->s_addr) != network->s_addr) {
         fprintf(stderr, "CIDR needs to be a network address like 10.0.2.0/24, "
                         "not like 10.0.2.100/24\n");
@@ -968,33 +971,51 @@ finish:
     return rc;
 }
 
-static int get_interface_addr(const char *interface, int af, void *addr)
+static int get_interface_addr(const char *interface, int af, void *addr,
+                              uint32_t *scope_id)
 {
     struct ifaddrs *ifaddr, *ifa;
+    int rc = -1;
     if (interface == NULL)
         return -1;
 
     if (getifaddrs(&ifaddr) == -1) {
-        fprintf(stderr, "getifaddrs failed to obtain interface addresses");
+        fprintf(stderr, "getifaddrs failed to obtain interface addresses\n");
         return -1;
     }
 
     for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
-        if (ifa->ifa_addr == NULL || ifa->ifa_name == NULL)
+        if (ifa->ifa_addr == NULL || ifa->ifa_name == NULL ||
+            ifa->ifa_addr->sa_family != af ||
+            strcmp(ifa->ifa_name, interface) != 0)
             continue;
-        if (ifa->ifa_addr->sa_family == af) {
-            if (strcmp(ifa->ifa_name, interface) == 0) {
-                if (af == AF_INET) {
-                    *(struct in_addr *)addr =
-                        ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr;
-                } else {
-                    *(struct in6_addr *)addr =
-                        ((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr;
-                }
-                return 0;
-            }
+        if (af == AF_INET) {
+            *(struct in_addr *)addr =
+                ((struct sockaddr_in *)ifa->ifa_addr)->sin_addr;
+        } else if (af == AF_INET6) {
+            const struct sockaddr_in6 *sin6 =
+                (const struct sockaddr_in6 *)ifa->ifa_addr;
+            *(struct in6_addr *)addr = sin6->sin6_addr;
+            if (scope_id != NULL)
+                *scope_id = sin6->sin6_scope_id;
+        } else {
+            break;
         }
+        rc = 0;
+        break;
     }
+    freeifaddrs(ifaddr);
+    return rc;
+}
+
+static int hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
     return -1;
 }
 
@@ -1004,29 +1025,23 @@ static int get_interface_addr(const char *interface, int af, void *addr)
  * xx:xx:xx:xx:xx:xx.  The data buffer needs to be at least 6 bytes.
  * Typically the data is put into sockaddr sa_data, which is 14 bytes.
  */
-static int slirp4netns_macaddr_hexstring_to_data(char *macaddr, char *data)
+static int slirp4netns_macaddr_hexstring_to_data(const char *macaddr,
+                                                 char *data)
 {
-    int temp;
-    char *macaddr_ptr;
-    char *data_ptr;
-    for (macaddr_ptr = macaddr, data_ptr = data;
-         macaddr_ptr != NULL && data_ptr < data + 6;
-         macaddr_ptr = strchr(macaddr_ptr, ':'), data_ptr++) {
-        if (macaddr_ptr != macaddr) {
-            macaddr_ptr++; // advance over the :
-        }
-        if (sscanf(macaddr_ptr, "%x", &temp) != 1 || temp < 0 || temp > 255) {
-            fprintf(stderr, "\"%s\" is an invalid MAC address.\n", macaddr);
-            return -1;
-        }
-        *data_ptr = temp;
+    unsigned char *bytes = (unsigned char *)data;
+    if (strlen(macaddr) != 17)
+        goto invalid;
+    for (int i = 0; i < 6; i++) {
+        int high = hex_nibble(macaddr[3 * i]);
+        int low = hex_nibble(macaddr[3 * i + 1]);
+        if (high < 0 || low < 0 || (i < 5 && macaddr[3 * i + 2] != ':'))
+            goto invalid;
+        bytes[i] = (unsigned char)((high << 4) | low);
     }
-    if (macaddr_ptr != NULL) {
-        fprintf(stderr, "\"%s\" is an invalid MAC address.  Is it too long?\n",
-                macaddr);
-        return -1;
-    }
-    return (int)(data_ptr - data);
+    return 6;
+invalid:
+    fprintf(stderr, "\"%s\" is an invalid MAC address.\n", macaddr);
+    return -1;
 }
 
 static int slirp4netns_config_from_options(struct slirp4netns_config *cfg,
@@ -1058,7 +1073,7 @@ static int slirp4netns_config_from_options(struct slirp4netns_config *cfg,
             cfg->enable_outbound_addr = true;
         } else {
             if (get_interface_addr(opt->outbound_addr, AF_INET,
-                                   &cfg->outbound_addr.sin_addr) != 0) {
+                                   &cfg->outbound_addr.sin_addr, NULL) != 0) {
                 fprintf(stderr, "outbound-addr has to be valid ipv4 address or "
                                 "interface name.");
                 rc = -1;
@@ -1081,10 +1096,12 @@ static int slirp4netns_config_from_options(struct slirp4netns_config *cfg,
                       &cfg->outbound_addr6.sin6_addr) == 1) {
             cfg->enable_outbound_addr6 = true;
         } else {
-            if (get_interface_addr(opt->outbound_addr, AF_INET6,
-                                   &cfg->outbound_addr6.sin6_addr) != 0) {
-                fprintf(stderr, "outbound-addr has to be valid ipv4 address or "
-                                "iterface name.");
+            if (get_interface_addr(opt->outbound_addr6, AF_INET6,
+                                   &cfg->outbound_addr6.sin6_addr,
+                                   &cfg->outbound_addr6.sin6_scope_id) != 0) {
+                fprintf(stderr,
+                        "outbound-addr6 has to be valid IPv6 address or "
+                        "interface name.");
                 rc = -1;
                 goto finish;
             }
@@ -1132,7 +1149,7 @@ int main(int argc, char *const argv[])
     int sv[2];
     pid_t child_pid = -1;
     struct options options;
-    struct slirp4netns_config slirp4netns_config;
+    struct slirp4netns_config slirp4netns_config = { 0 };
     int exit_status = 0;
 
     parse_args(argc, argv, &options);
