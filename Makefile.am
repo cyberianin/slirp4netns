@@ -17,6 +17,7 @@ TESTS = tests/test-slirp4netns-api-socket.sh \
 				tests/test-slirp4netns-outbound-addr.sh \
 				tests/test-slirp4netns-ready-fd.sh \
 				tests/test-slirp4netns-sandbox.sh \
+				tests/test-slirp4netns-sandbox-unmapped-root.sh \
 				tests/test-slirp4netns-sandbox-no-unmount.sh \
 				tests/test-slirp4netns-seccomp.sh
 
