@@ -53,7 +53,7 @@ Starting with v0.4.0, the loopback interface (\fB\fClo\fR) is brought up as well
 .PP
 \fB\fC\-e\fR, \fB\fC\-\-exit\-fd=FD\fR
 specify the FD for terminating slirp4netns.
-When the FD is specified, slirp4netns exits when a \fB\fCpoll(2)\fR event happens on the FD.
+When the FD is specified, slirp4netns exits on hangup (\fB\fCPOLLHUP\fR), error (\fB\fCPOLLERR\fR), or an invalid descriptor (\fB\fCPOLLNVAL\fR). Ordinary readable data (\fB\fCPOLLIN\fR) is not a termination signal.
 
 .PP
 \fB\fC\-r\fR, \fB\fC\-\-ready\-fd=FD\fR

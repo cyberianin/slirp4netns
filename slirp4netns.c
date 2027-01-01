@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@
 struct libslirp_data {
     int tapfd;
     GSList *timers;
+    gboolean checking_timers;
 };
 
 /* implements SlirpCb.send_packet */
@@ -47,6 +49,7 @@ struct timer {
     SlirpTimerCb cb;
     void *cb_opaque;
     int64_t expire_timer_msec;
+    gboolean deleted;
 };
 
 /* implements SlirpCb.timer_new */
@@ -65,6 +68,13 @@ static void *libslirp_timer_new(SlirpTimerCb cb, void *cb_opaque, void *opaque)
 static void libslirp_timer_free(void *timer, void *opaque)
 {
     struct libslirp_data *data = (struct libslirp_data *)opaque;
+    // Callbacks may remove this timer or another pending timer. Keep the
+    // nodes and their data alive until the current dispatch pass finishes.
+    if (data->checking_timers) {
+        struct timer *t = timer;
+        t->deleted = TRUE;
+        return;
+    }
     data->timers = g_slist_remove(data->timers, timer);
     g_free(timer);
 }
@@ -227,12 +237,14 @@ static void update_ra_timeout(uint32_t *timeout_msec,
     GSList *f;
     for (f = data->timers; f != NULL; f = f->next) {
         struct timer *t = f->data;
-        if (t->expire_timer_msec != -1) {
-            int64_t diff = t->expire_timer_msec - now_msec;
-            if (diff < 0)
-                diff = 0;
-            if (diff < *timeout_msec)
-                *timeout_msec = diff;
+        if (!t->deleted && t->expire_timer_msec != -1) {
+            int64_t diff = t->expire_timer_msec <= now_msec ?
+                               0 :
+                               t->expire_timer_msec - now_msec;
+            if (diff > G_MAXINT)
+                diff = G_MAXINT;
+            if ((uint32_t)diff < *timeout_msec)
+                *timeout_msec = (uint32_t)diff;
         }
     }
 }
@@ -245,17 +257,43 @@ static void update_ra_timeout(uint32_t *timeout_msec,
 static void check_ra_timeout(struct libslirp_data *data)
 {
     int64_t now_msec = libslirp_clock_get_ns(data) / 1000000;
-    GSList *f;
-    for (f = data->timers; f != NULL; f = f->next) {
+    // Each timer present at the start is considered at most once.
+    // New timers become eligible on the next poll pass.
+    GSList *last = g_slist_last(data->timers);
+    data->checking_timers = TRUE;
+    for (GSList *f = data->timers; f != NULL; f = f->next) {
         struct timer *t = f->data;
-        if (t->expire_timer_msec != -1) {
-            int64_t diff = t->expire_timer_msec - now_msec;
-            if (diff <= 0) {
-                t->expire_timer_msec = -1;
-                t->cb(t->cb_opaque);
-            }
+        if (!t->deleted && t->expire_timer_msec != -1 &&
+            t->expire_timer_msec <= now_msec) {
+            t->expire_timer_msec = -1;
+            t->cb(t->cb_opaque);
+        }
+        if (f == last)
+            break;
+    }
+    data->checking_timers = FALSE;
+    for (GSList **link = &data->timers; *link != NULL;) {
+        GSList *f = *link;
+        struct timer *t = f->data;
+        if (t->deleted) {
+            *link = f->next;
+            g_free(t);
+            g_slist_free_1(f);
+        } else {
+            link = &f->next;
         }
     }
+}
+
+static gint poll_timeout_msec(uint32_t timeout)
+{
+    // UINT32_MAX is libslirp's infinite-wait sentinel. Every finite timeout
+    // must fit the signed gint accepted by g_poll().
+    if (timeout == UINT32_MAX)
+        return -1;
+    if (timeout > G_MAXINT)
+        return G_MAXINT;
+    return (gint)timeout;
 }
 
 static const SlirpCb libslirp_cb = {
@@ -412,7 +450,8 @@ int do_slirp(int tapfd, int readyfd, int exitfd, const char *api_socket,
         update_ra_timeout(&timeout, &opaque);
         pollfds_data = (GPollFD *)pollfds->data;
         do {
-            pollout = g_poll(pollfds_data, pollfds->len, timeout);
+            pollout =
+                g_poll(pollfds_data, pollfds->len, poll_timeout_msec(timeout));
         } while (pollout < 0 && errno == EINTR);
         if (pollout < 0) {
             goto err;
@@ -429,7 +468,7 @@ int do_slirp(int tapfd, int readyfd, int exitfd, const char *api_socket,
             pollout = -1;
         }
 
-        /* The exitfd is closed.  */
+        /* Hangup (or an error/invalid descriptor), not ordinary input. */
         if (pollfds_exitfd_idx >= 0 &&
             pollfds_data[pollfds_exitfd_idx].revents) {
             fprintf(stderr, "exitfd event\n");

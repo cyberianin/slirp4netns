@@ -5,7 +5,9 @@ AM_CFLAGS = @GLIB_CFLAGS@ @SLIRP_CFLAGS@ @LIBCAP_CFLAGS@ @LIBSECCOMP_CFLAGS@
 noinst_LIBRARIES = libparson.a
 
 AM_TESTS_ENVIRONMENT = PATH="$(abs_top_builddir):$(PATH)"
-TESTS = tests/test-slirp4netns-api-socket.sh \
+check_PROGRAMS = test-slirp4netns-timers
+TESTS = $(test_scripts) $(check_PROGRAMS)
+test_scripts = tests/test-slirp4netns-api-socket.sh \
 				tests/test-slirp4netns-cidr.sh \
 				tests/test-slirp4netns-configure.sh \
 				tests/test-slirp4netns-dhcp.sh \
@@ -23,7 +25,7 @@ TESTS = tests/test-slirp4netns-api-socket.sh \
 EXTRA_DIST = \
 	slirp4netns.1.md \
 	slirp4netns.1 \
-	$(TESTS) \
+	$(test_scripts) \
 	tests/common.sh \
 	slirp4netns.h \
 	api.h \
@@ -48,6 +50,10 @@ libparson_a_SOURCES = vendor/parson/parson.c
 
 slirp4netns_SOURCES = main.c slirp4netns.c api.c sandbox.c seccompfilter.c
 slirp4netns_LDADD = libparson.a @GLIB_LIBS@ @SLIRP_LIBS@ @LIBSECCOMP_LIBS@ -lpthread
+
+test_slirp4netns_timers_SOURCES = tests/test-slirp4netns-timers.c api.c sandbox.c seccompfilter.c
+test_slirp4netns_timers_CFLAGS = $(AM_CFLAGS)
+test_slirp4netns_timers_LDADD = $(slirp4netns_LDADD)
 man1_MANS = slirp4netns.1
 
 generate-man:

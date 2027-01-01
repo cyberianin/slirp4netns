@@ -35,7 +35,7 @@ Starting with v0.4.0, the loopback interface (`lo`) is brought up as well.
 
 `-e`, `--exit-fd=FD`
 specify the FD for terminating slirp4netns.
-When the FD is specified, slirp4netns exits when a `poll(2)` event happens on the FD.
+When the FD is specified, slirp4netns exits on hangup (`POLLHUP`), error (`POLLERR`), or an invalid descriptor (`POLLNVAL`). Ordinary readable data (`POLLIN`) is not a termination signal.
 
 `-r`, `--ready-fd=FD`
 specify the FD to write to when the initialization steps are finished.

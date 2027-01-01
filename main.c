@@ -11,6 +11,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <linux/if_tun.h>
@@ -69,8 +70,14 @@ static int nsenter(pid_t target_pid, char *netns, char *userns,
     }
 
     if (usernsfd != -1) {
-        int r = setns(usernsfd, CLONE_NEWUSER);
-        if (only_userns && r < 0) {
+        struct stat target, current;
+        // Joining the current user namespace is forbidden even when the
+        // subsequent network namespace can be entered directly.
+        bool same_userns = !only_userns && fstat(usernsfd, &target) == 0 &&
+                           stat("/proc/self/ns/user", &current) == 0 &&
+                           target.st_dev == current.st_dev &&
+                           target.st_ino == current.st_ino;
+        if (!same_userns && setns(usernsfd, CLONE_NEWUSER) < 0) {
             perror("setns(CLONE_NEWUSER)");
             goto fail;
         }
@@ -84,6 +91,8 @@ static int nsenter(pid_t target_pid, char *netns, char *userns,
         }
         close(netnsfd);
     }
+    free(netns_allocated);
+    free(userns_allocated);
     return 0;
 fail:
     free(netns_allocated);
@@ -102,6 +111,11 @@ static int open_tap(const char *tapname)
     struct ifreq ifr;
     if (tapname == NULL) {
         fprintf(stderr, "tapname is NULL\n");
+        return -1;
+    }
+    if (strlen(tapname) >= IFNAMSIZ) {
+        fprintf(stderr, "tapname is too long (maximum %d bytes)\n",
+                IFNAMSIZ - 1);
         return -1;
     }
     if ((fd = open("/dev/net/tun", O_RDWR)) < 0) {
@@ -314,6 +328,7 @@ static int child_bess(int sock, const char *bess_socket)
     fprintf(stderr, "sent \"tapfd\"=%d (not really TAP) for %s\n",
             bess_acceptfd, bess_socket);
     close(sock);
+    close(bess_acceptfd);
     close(bess_listenfd);
     return 0;
 error:
@@ -865,6 +880,11 @@ static void parse_args(int argc, char *const argv[], struct options *options)
             // not an error, for preventing potential compatibility issue
             printf("WARNING: too many arguments\n");
         }
+        if (strlen(argv[optind + 1]) >= IFNAMSIZ) {
+            fprintf(stderr, "tapname is too long (maximum %d bytes)\n",
+                    IFNAMSIZ - 1);
+            goto error;
+        }
         options->tapname = strdup(argv[optind + 1]);
     }
     return;
@@ -1129,7 +1149,7 @@ finish:
 
 int main(int argc, char *const argv[])
 {
-    int sv[2];
+    int sv[2] = { -1, -1 };
     pid_t child_pid = -1;
     struct options options;
     struct slirp4netns_config slirp4netns_config;
@@ -1140,19 +1160,22 @@ int main(int argc, char *const argv[])
         exit_status = EXIT_FAILURE;
         goto finish;
     }
-    if (socketpair(AF_LOCAL, SOCK_STREAM, 0, sv) < 0) {
-        perror("socketpair");
-        exit_status = EXIT_FAILURE;
-        goto finish;
-    }
-    if (options.tapfd < 0)
+    if (options.tapfd < 0) {
+        if (socketpair(AF_LOCAL, SOCK_STREAM, 0, sv) < 0) {
+            perror("socketpair");
+            exit_status = EXIT_FAILURE;
+            goto finish;
+        }
         if ((child_pid = fork()) < 0) {
             perror("fork");
             exit_status = EXIT_FAILURE;
             goto finish;
         }
+    }
     if (child_pid == 0) {
         int ret;
+        close(sv[0]);
+        sv[0] = -1;
         if (options.target_type != NULL &&
             strcmp(options.target_type, "bess") == 0) {
             ret = child_bess(sv[1], options.bess_socket);
@@ -1171,6 +1194,8 @@ int main(int argc, char *const argv[])
             tapfd = options.tapfd;
         } else {
             int ret, child_wstatus, child_status;
+            close(sv[1]);
+            sv[1] = -1;
             do
                 ret = waitpid(child_pid, &child_wstatus, 0);
             while (ret < 0 && errno == EINTR);
@@ -1198,6 +1223,7 @@ int main(int argc, char *const argv[])
             }
             fprintf(stderr, "received tapfd=%d\n", tapfd);
             close(sv[0]);
+            sv[0] = -1;
         }
         if (parent(tapfd, options.ready_fd, options.exit_fd, options.api_socket,
                    &slirp4netns_config, options.target_pid) < 0) {
@@ -1207,6 +1233,14 @@ int main(int argc, char *const argv[])
         }
     }
 finish:
+    // The child exits immediately and its helper owns its transfer socket.
+    // Close any parent-side descriptors left by a fork or receive failure.
+    if (child_pid != 0) {
+        if (sv[0] >= 0)
+            close(sv[0]);
+        if (sv[1] >= 0)
+            close(sv[1]);
+    }
     options_destroy(&options);
     exit(exit_status);
     return 0;
