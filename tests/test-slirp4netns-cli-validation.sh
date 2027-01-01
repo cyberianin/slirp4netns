@@ -30,7 +30,7 @@ done
 for invalid in aa:bb:cc:dd:ee aa:bb:cc:dd:ee:ffjunk a:bb:cc:dd:ee:ff \
     aaa:bb:cc:dd:ee:ff aa-bb-cc-dd-ee-ff aa:bb:cc:dd:ee:gg \
     aa:bb:cc:dd:ee:ff: "aa:bb:cc:dd:ee: f"; do
-    expect_rejected "invalid MAC address" --macaddress="$invalid" -e 2147483646 --netns-type=tapfd 2147483647
+    expect_rejected "invalid MAC address" -c --macaddress="$invalid" -e 2147483646 --netns-type=tapfd 2147483647
 done
 
 # A closed exit pipe and inert FIFO in place of TAP need no namespace.
@@ -39,7 +39,7 @@ tap_fixture=$(mktemp -d)
 trap 'rm -f -- "$tap_fixture/tap"; rmdir -- "$tap_fixture"' EXIT
 mkfifo "$tap_fixture/tap"
 exec 4<>"$tap_fixture/tap"
-output=$(timeout 5 slirp4netns --disable-host-loopback --cidr=128.0.0.0/1 \
+output=$(timeout 5 slirp4netns -c --disable-host-loopback --cidr=128.0.0.0/1 \
     --macaddress=AA:bb:CC:dd:EE:ff --netns-type=tapfd -e 3 4 3< <(:))
 grep -F "* Netmask:         128.0.0.0" <<<"$output"
 grep -F "* MAC address:     aa:bb:cc:dd:ee:ff" <<<"$output"
