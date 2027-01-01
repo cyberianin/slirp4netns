@@ -420,14 +420,12 @@ static int parent(int tapfd, int ready_fd, int exit_fd, const char *api_socket,
          * when UID or GID 0 is not mapped. Linux returns EINVAL for such
          * IDs; preserve the current identity only in that case, and only
          * when a target user namespace was actually joined. */
-        if ((rc = setegid(0)) < 0 &&
-            !(target_pid > 0 && errno == EINVAL)) {
+        if ((rc = setegid(0)) < 0 && !(target_pid > 0 && errno == EINVAL)) {
             fprintf(stderr, "setegid(0)\n");
             close(tapfd);
             return rc;
         }
-        if ((rc = seteuid(0)) < 0 &&
-            !(target_pid > 0 && errno == EINVAL)) {
+        if ((rc = seteuid(0)) < 0 && !(target_pid > 0 && errno == EINVAL)) {
             fprintf(stderr, "seteuid(0)\n");
             close(tapfd);
             return rc;
