@@ -42,15 +42,49 @@ echo $result | jq .error.desc | grep "bad request: unknown execute"
 result=$(echo '{"execute": "add_hostfwd", "arguments":{"proto": "bad"}}' | ncat -U $apisocket)
 echo $result | jq .error.desc | grep "bad request: add_hostfwd: bad arguments.proto"
 
+# Invalid inputs must return an error without adding a forwarding entry.
+for arguments in '{"host_port":8080,"guest_port":80}' \
+                 '{"proto":null,"host_port":8080,"guest_port":80}' \
+                 '{"proto":1,"host_port":8080,"guest_port":80}' \
+                 '{"proto":true,"host_port":8080,"guest_port":80}' \
+                 '{"proto":{},"host_port":8080,"guest_port":80}'; do
+    result=$(printf '{"execute":"add_hostfwd","arguments":%s}\n' "$arguments" | ncat -U "$apisocket")
+    printf '%s\n' "$result" | jq -e '.error.desc == "bad request: add_hostfwd: bad arguments.proto"'
+done
+
+for field in host_port guest_port; do
+    for value in 0 -1 65536 70000 1.5 65535.5 1e300 null '"8080"' true '{}'; do
+        if [[ $field == host_port ]]; then
+            arguments="{\"proto\":\"tcp\",\"host_port\":$value,\"guest_port\":80}"
+        else
+            arguments="{\"proto\":\"tcp\",\"host_port\":8080,\"guest_port\":$value}"
+        fi
+        result=$(printf '{"execute":"add_hostfwd","arguments":%s}\n' "$arguments" | ncat -U "$apisocket")
+        printf '%s\n' "$result" | jq -e --arg field "$field" '.error.desc == ("bad request: add_hostfwd: bad arguments." + $field)'
+    done
+done
+# Missing numeric members are rejected too.
+for field in host_port guest_port; do
+    if [[ $field == host_port ]]; then
+        arguments='{"proto":"tcp","guest_port":80}'
+    else
+        arguments='{"proto":"tcp","host_port":8080}'
+    fi
+    result=$(printf '{"execute":"add_hostfwd","arguments":%s}\n' "$arguments" | ncat -U "$apisocket")
+    printf '%s\n' "$result" | jq -e --arg field "$field" '.error.desc == ("bad request: add_hostfwd: bad arguments." + $field)'
+done
+result=$(echo '{"execute":"list_hostfwd"}' | ncat -U "$apisocket")
+printf '%s\n' "$result" | jq -e '(.return.entries // .entries) == []'
+
 set +e
 result=$(cat /dev/zero | ncat -U $apisocket || true)
 set set -e
 echo $result | jq .error.desc | grep "bad request: too large message"
 
 result=$(echo '{"execute": "add_hostfwd", "arguments":{"proto": "tcp","host_port":8080,"guest_port":80}}' | ncat -U $apisocket)
-[[ $(echo $result | jq .error) == null ]]
+[[ $(echo $result | jq .error) == null ]] || exit 1
 id=$(echo $result | jq .return.id)
-[[ $id == 1 ]]
+[[ $id == 1 ]] || exit 1
 
 result=$(echo '{"execute": "list_hostfwd"}' | ncat -U $apisocket)
 [[ $(echo $result | jq .error) == null ]]

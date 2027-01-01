@@ -330,6 +330,10 @@ slirp4netns can provide QMP\-like API server over an UNIX socket file:
 .RE
 
 .PP
+The \fB\fCproto\fR argument must be "tcp" or "udp". Both \fB\fChost\_port\fR and \fB\fCguest\_port\fR
+must be integers in the range 1 to 65535.
+
+.PP
 If \fB\fChost\_addr\fR is not specified, then it defaults to "0.0.0.0".
 
 .PP

@@ -221,6 +221,9 @@ slirp4netns can provide QMP-like API server over an UNIX socket file:
 {"return": {"id": 42}}
 ```
 
+The `proto` argument must be "tcp" or "udp". Both `host_port` and `guest_port`
+must be integers in the range 1 to 65535.
+
 If `host_addr` is not specified, then it defaults to "0.0.0.0".
 
 If `guest_addr` is not specified, then it will be set to the default address that corresponds to `--configure`.

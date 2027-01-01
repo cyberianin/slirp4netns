@@ -87,6 +87,20 @@ void api_ctx_free(struct api_ctx *ctx)
     }
 }
 
+/* Return zero for missing, non-numeric, fractional or out-of-range ports.
+   Check the double range first: casting arbitrary JSON numbers to int is
+   undefined when the value is outside the representable range. The
+   comparisons also reject NaN and infinity without requiring libm. */
+static int api_get_port(JSON_Object *jo, const char *path)
+{
+    double number = json_object_dotget_number(jo, path);
+    if (!(number >= 1 && number <= 65535)) {
+        return 0;
+    }
+    int port = (int)number;
+    return (double)port == number ? port : 0;
+}
+
 /*
   Handler for add_hostfwd.
   e.g. {"execute": "add_hostfwd", "arguments": {"proto": "tcp", "host_addr":
@@ -110,9 +124,9 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
         exit(EXIT_FAILURE);
     }
     fwd->is_udp = -1; /* TODO: support SCTP */
-    if (strcmp(proto_s, "udp") == 0) {
+    if (proto_s != NULL && strcmp(proto_s, "udp") == 0) {
         fwd->is_udp = 1;
-    } else if (strcmp(proto_s, "tcp") == 0) {
+    } else if (proto_s != NULL && strcmp(proto_s, "tcp") == 0) {
         fwd->is_udp = 0;
     }
     if (fwd->is_udp == -1) {
@@ -132,7 +146,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
         g_free(fwd);
         goto finish;
     }
-    fwd->host_port = (int)json_object_dotget_number(jo, "arguments.host_port");
+    fwd->host_port = api_get_port(jo, "arguments.host_port");
     if (fwd->host_port == 0) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "bad arguments.host_port\"}}";
@@ -150,8 +164,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
         g_free(fwd);
         goto finish;
     }
-    fwd->guest_port =
-        (int)json_object_dotget_number(jo, "arguments.guest_port");
+    fwd->guest_port = api_get_port(jo, "arguments.guest_port");
     if (fwd->guest_port == 0) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "bad arguments.guest_port\"}}";
