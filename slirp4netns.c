@@ -341,6 +341,7 @@ int do_slirp(int tapfd, int readyfd, int exitfd, const char *api_socket,
     uint8_t *buf = NULL;
     struct libslirp_data opaque = { .tapfd = tapfd, .timers = NULL };
     int apifd = -1;
+    struct unix_socket_owner api_owner = UNIX_SOCKET_OWNER_INIT;
     struct api_ctx *apictx = NULL;
     GArray *pollfds = g_array_new(FALSE, FALSE, sizeof(GPollFD));
     int pollfds_exitfd_idx = -1;
@@ -370,7 +371,10 @@ int do_slirp(int tapfd, int readyfd, int exitfd, const char *api_socket,
         pollfds_exitfd_idx = n_fds - 1;
     }
     if (api_socket != NULL) {
-        if ((apifd = api_bindlisten(api_socket)) < 0) {
+        /* Never retain a host directory descriptor across pivot_root:
+         * openat is permitted by the sandbox's seccomp policy. */
+        if ((apifd = api_bindlisten(api_socket,
+                   cfg->enable_sandbox ? NULL : &api_owner)) < 0) {
             goto err;
         }
         if ((apictx = api_ctx_alloc(cfg)) == NULL) {
@@ -457,8 +461,11 @@ err:
     }
     if (apictx != NULL) {
         api_ctx_free(apictx);
-        unlink(api_socket);
     }
+    if (apifd >= 0) {
+        close(apifd);
+    }
+    unix_socket_cleanup(&api_owner);
     g_array_free(pollfds, TRUE);
     return ret;
 }

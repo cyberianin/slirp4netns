@@ -24,6 +24,7 @@
 #include "slirp4netns.h"
 #include <ifaddrs.h>
 #include <seccomp.h>
+#include "unix_socket.h"
 
 #define DEFAULT_MTU (1500)
 #define DEFAULT_CIDR ("10.0.2.0/24")
@@ -267,36 +268,15 @@ static int child(int sock, pid_t target_pid, bool do_config_network,
 static int child_bess(int sock, const char *bess_socket)
 {
     int bess_listenfd = -1, bess_acceptfd = -1;
-    struct sockaddr_un bess_listenaddr, bess_acceptaddr;
+    struct unix_socket_owner owner = UNIX_SOCKET_OWNER_INIT;
+    struct sockaddr_un bess_acceptaddr;
     socklen_t bess_acceptaddrlen = sizeof(struct sockaddr_un);
     memset(&bess_acceptaddr, 0, sizeof(bess_acceptaddr));
-    memset(&bess_listenaddr, 0, sizeof(bess_listenaddr));
 
-    /* Listen on the BESS socket */
-    if ((bess_listenfd = socket(AF_UNIX, SOCK_SEQPACKET, 0)) == -1) {
-        perror("child_bess: socket");
-        goto error;
-    }
-    bess_listenaddr.sun_family = AF_UNIX;
-    if (bess_socket == NULL) {
-        fprintf(stderr, "the specified BESS socket path is NULL\n");
-        goto error;
-    }
-    if (strlen(bess_socket) >= sizeof(bess_listenaddr.sun_path)) {
-        fprintf(stderr, "the specified BESS socket path is too long (>= %lu)\n",
-                sizeof(bess_listenaddr.sun_path));
-        goto error;
-    }
-    strncpy(bess_listenaddr.sun_path, bess_socket,
-            sizeof(bess_listenaddr.sun_path) - 1);
-    unlink(bess_socket); /* avoid EADDRINUSE */
-    if (bind(bess_listenfd, (struct sockaddr *)&bess_listenaddr,
-             sizeof(bess_listenaddr)) < 0) {
-        perror("child_bess: bind");
-        goto error;
-    }
-    if (listen(bess_listenfd, 0) < 0) {
-        perror("child_bess: listen");
+    /* Do not remove any pre-existing path, even a stale socket. */
+    bess_listenfd = unix_socket_bindlisten(bess_socket, SOCK_SEQPACKET, &owner);
+    if (bess_listenfd < 0) {
+        perror("child_bess: bind/listen");
         goto error;
     }
 
@@ -314,11 +294,16 @@ static int child_bess(int sock, const char *bess_socket)
     fprintf(stderr, "sent \"tapfd\"=%d (not really TAP) for %s\n",
             bess_acceptfd, bess_socket);
     close(sock);
-    close(bess_listenfd);
-    return 0;
-error:
     close(bess_acceptfd);
     close(bess_listenfd);
+    unix_socket_cleanup(&owner);
+    return 0;
+error:
+    if (bess_acceptfd >= 0)
+        close(bess_acceptfd);
+    if (bess_listenfd >= 0)
+        close(bess_listenfd);
+    unix_socket_cleanup(&owner);
     close(sock);
     return -1;
 }

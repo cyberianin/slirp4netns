@@ -10,35 +10,12 @@
 #include "api.h"
 #include "slirp4netns.h"
 
-int api_bindlisten(const char *api_socket)
+int api_bindlisten(const char *api_socket, struct unix_socket_owner *owner)
 {
-    int fd;
-    struct sockaddr_un addr;
-    unlink(api_socket); /* avoid EADDRINUSE */
-    if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0) {
-        perror("api_bindlisten: socket");
-        goto cleanup_and_fail;
-    }
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    if (strlen(api_socket) >= sizeof(addr.sun_path)) {
-        fprintf(stderr, "the specified API socket path is too long (>= %lu)\n",
-                sizeof(addr.sun_path));
-        goto cleanup_and_fail;
-    }
-    strncpy(addr.sun_path, api_socket, sizeof(addr.sun_path) - 1);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        perror("api_bindlisten: bind");
-        goto cleanup_and_fail;
-    }
-    if (listen(fd, 0) < 0) {
-        perror("api_bindlisten: listen");
-        goto cleanup_and_fail;
-    }
+    int fd = unix_socket_bindlisten(api_socket, SOCK_STREAM, owner);
+    if (fd < 0)
+        perror("api_bindlisten");
     return fd;
-cleanup_and_fail:
-    close(fd);
-    return -1;
 }
 
 struct api_hostfwd {

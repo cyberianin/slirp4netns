@@ -75,6 +75,18 @@ enable IPv6
 API socket path
 
 .PP
+The API and BESS listener never replace an existing pathname, including a
+stale socket. Use a unique pathname in a directory owned by the caller or
+root; a group/world\-writable directory must be sticky for tracked cleanup.
+On normal exit, the non\-sandbox listener removes only its recorded socket
+inode. This check is not atomic with removal; do not race cleanup with other
+processes of the same UID. With the sandbox enabled, the API socket may
+remain on the host: retaining its parent directory descriptor across the
+sandbox would expose the host filesystem. Abrupt termination may also leave
+a stale socket. Before reusing a stale path, the operator must confirm that
+no live listener owns it and remove it explicitly.
+
+.PP
 \fB\fC\-\-cidr\fR (since v0.3.0)
 specify CIDR, e.g. 10.0.2.0/24
 
