@@ -19,7 +19,7 @@ touch keep_alive
 # Readable data alone is not a termination signal. Keep the write end
 # open until the test explicitly removes keep_alive.
 slirp4netns -e 10 -r 11 $child tap11 \
-    10<(printf x; while test -e keep_alive; do sleep 0.1; done) \
+    10< <(printf x; while test -e keep_alive; do sleep 0.1; done) \
     11>configured &
 
 slirp_pid=$!
@@ -43,5 +43,6 @@ wait_process_exits $slirp_pid
 if kill -0 $slirp_pid; then
 	exit 1
 fi
+wait "$slirp_pid"
 
 exit 0
