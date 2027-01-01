@@ -42,10 +42,14 @@ echo $result | jq .error.desc | grep "bad request: unknown execute"
 result=$(echo '{"execute": "add_hostfwd", "arguments":{"proto": "bad"}}' | ncat -U $apisocket)
 echo $result | jq .error.desc | grep "bad request: add_hostfwd: bad arguments.proto"
 
-set +e
-result=$(cat /dev/zero | ncat -U $apisocket || true)
-set -e
-echo $result | jq .error.desc | grep "bad request: too large message"
+# Send exactly the rejected boundary size, not an endless stream. Unread
+# excess bytes can reset the socket before its error response is received.
+result=$(printf '%4096s' '' | timeout 5 ncat -U "$apisocket")
+printf '%s\n' "$result" | jq -e '.error.desc == "bad request: too large message"'
+
+# A rejected request must leave the API usable and forwarding state empty.
+result=$(printf '%s\n' '{"execute":"list_hostfwd"}' | timeout 5 ncat -U "$apisocket")
+printf '%s\n' "$result" | jq -e '(.entries == []) and (.error == null)'
 
 result=$(echo '{"execute": "add_hostfwd", "arguments":{"proto": "tcp","host_port":8080,"guest_port":80}}' | ncat -U $apisocket)
 [[ $(echo $result | jq .error) == null ]]
