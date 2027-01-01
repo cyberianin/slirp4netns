@@ -83,7 +83,7 @@ specify outbound ipv4 address slirp should bind to
 `--outbound-addr=INTERFACE` (since v1.1.0, EXPERIMENTAL)
 specify outbound interface slirp should bind to (ipv4 traffic only)
 
-`--outbound-addr=IPv6` (since v1.1.0, EXPERIMENTAL)
+`--outbound-addr6=IPv6` (since v1.1.0, EXPERIMENTAL)
 specify outbound ipv6 address slirp should bind to
 
 `--outbound-addr6=INTERFACE` (since v1.1.0, EXPERIMENTAL)
