@@ -244,8 +244,11 @@ If `guest_addr` is not specified, then it will be set to the default address tha
 Remarks:
 
 * Client needs to `shutdown(2)` the socket with `SHUT_WR` after sending every request.
-  i.e. No support for keep-alive and timeout.
-* slirp4netns "stops the world" during processing API requests.
+  i.e. No support for keep-alive.
+* slirp4netns "stops the world" during processing API requests. Receiving
+  a complete EOF-terminated request has a one-second I/O deadline; response
+  writing has a separate one-second I/O deadline. Fragmented writes are
+  supported within the receive deadline.
 * A request must be less than 4096 bytes.
 * JSON responses may contain `error` instead of `return`.
 

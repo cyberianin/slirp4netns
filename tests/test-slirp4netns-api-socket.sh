@@ -30,6 +30,11 @@ function cleanup() {
 }
 trap cleanup EXIT
 
+# A stream may split a valid request across multiple writes. The response
+# must arrive after EOF rather than closing on the first partial chunk.
+result=$( { printf '%s' '{"execute":'; sleep 0.1; printf '%s' '"list_hostfwd"}'; } | ncat -U "$apisocket" )
+echo "$result" | jq -e '(.error == null) and (.entries == [])'
+
 result=$(echo 'badjson' | ncat -U $apisocket)
 echo $result | jq .error.desc | grep "bad request: cannot parse JSON"
 

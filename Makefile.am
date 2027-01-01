@@ -3,9 +3,11 @@ bin_PROGRAMS = slirp4netns
 AM_CFLAGS = @GLIB_CFLAGS@ @SLIRP_CFLAGS@ @LIBCAP_CFLAGS@ @LIBSECCOMP_CFLAGS@
 
 noinst_LIBRARIES = libparson.a
+check_PROGRAMS = tests/test-api-io
 
 AM_TESTS_ENVIRONMENT = PATH="$(abs_top_builddir):$(PATH)"
-TESTS = tests/test-slirp4netns-api-socket.sh \
+shell_tests = tests/test-slirp4netns-api-socket.sh \
+				tests/test-slirp4netns-host-fairness.sh \
 				tests/test-slirp4netns-cidr.sh \
 				tests/test-slirp4netns-configure.sh \
 				tests/test-slirp4netns-dhcp.sh \
@@ -19,14 +21,16 @@ TESTS = tests/test-slirp4netns-api-socket.sh \
 				tests/test-slirp4netns-sandbox.sh \
 				tests/test-slirp4netns-sandbox-no-unmount.sh \
 				tests/test-slirp4netns-seccomp.sh
+TESTS = tests/test-api-io $(shell_tests)
 
 EXTRA_DIST = \
 	slirp4netns.1.md \
 	slirp4netns.1 \
-	$(TESTS) \
+	$(shell_tests) \
 	tests/common.sh \
 	slirp4netns.h \
 	api.h \
+	api_io.h \
 	sandbox.h \
 	seccomparch.h \
 	seccompfilter.h \
@@ -46,7 +50,10 @@ slirp4netns_CFLAGS = $(AM_CFLAGS) $(DEFINE_COMMIT)
 libparson_a_CFLAGS = $(AM_CFLAGS) -I$(abs_top_builddir)/vendor/parson
 libparson_a_SOURCES = vendor/parson/parson.c
 
-slirp4netns_SOURCES = main.c slirp4netns.c api.c sandbox.c seccompfilter.c
+slirp4netns_SOURCES = main.c slirp4netns.c api.c api_io.c sandbox.c seccompfilter.c
+tests_test_api_io_SOURCES = tests/test-api-io.c api_io.c
+tests_test_api_io_CPPFLAGS = -I$(srcdir)
+tests_test_api_io_CFLAGS =
 slirp4netns_LDADD = libparson.a @GLIB_LIBS@ @SLIRP_LIBS@ @LIBSECCOMP_LIBS@ -lpthread
 man1_MANS = slirp4netns.1
 

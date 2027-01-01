@@ -418,22 +418,27 @@ int do_slirp(int tapfd, int readyfd, int exitfd, const char *api_socket,
             goto err;
         }
 
-        if (pollfds_data[0].revents) {
-            ssize_t rc = read(tapfd, buf, ETH_BUF_SIZE);
-            if (rc < 0) {
-                perror("do_slirp: read");
-                goto after_slirp_input;
-            }
-            slirp_input(slirp, buf, (int)rc);
-        after_slirp_input:
-            pollout = -1;
-        }
-
-        /* The exitfd is closed.  */
+        /* The exitfd is closed. */
         if (pollfds_exitfd_idx >= 0 &&
             pollfds_data[pollfds_exitfd_idx].revents) {
             fprintf(stderr, "exitfd event\n");
             goto success;
+        }
+
+        /*
+         * Consume the successful libslirp poll snapshot before tap input or
+         * API requests can add/remove sockets. A timeout is not a poll error.
+         * Do not suppress host socket readiness merely because tap is ready.
+         */
+        slirp_pollfds_poll(slirp, 0, libslirp_get_revents, pollfds);
+
+        if (pollfds_data[0].revents) {
+            ssize_t rc = read(tapfd, buf, ETH_BUF_SIZE);
+            if (rc < 0) {
+                perror("do_slirp: read");
+            } else {
+                slirp_input(slirp, buf, (int)rc);
+            }
         }
 
         if (pollfds_apifd_idx >= 0 && pollfds_data[pollfds_apifd_idx].revents) {
@@ -444,8 +449,6 @@ int do_slirp(int tapfd, int readyfd, int exitfd, const char *api_socket,
             }
         }
 
-        slirp_pollfds_poll(slirp, (pollout <= 0), libslirp_get_revents,
-                           pollfds);
         check_ra_timeout(&opaque);
     }
 success:

@@ -369,9 +369,12 @@ Remarks:
 .RS
 .IP \(bu 2
 Client needs to \fB\fCshutdown(2)\fR the socket with \fB\fCSHUT\_WR\fR after sending every request.
-i.e. No support for keep\-alive and timeout.
+i.e. No support for keep\-alive.
 .IP \(bu 2
-slirp4netns "stops the world" during processing API requests.
+slirp4netns "stops the world" during processing API requests. Receiving
+  a complete EOF\-terminated request has a one\-second I/O deadline; response
+  writing has a separate one\-second I/O deadline. Fragmented writes are
+  supported within the receive deadline.
 .IP \(bu 2
 A request must be less than 4096 bytes.
 .IP \(bu 2

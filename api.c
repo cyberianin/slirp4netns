@@ -8,6 +8,7 @@
 #include <libslirp.h>
 #include "vendor/parson/parson.h"
 #include "api.h"
+#include "api_io.h"
 #include "slirp4netns.h"
 
 int api_bindlisten(const char *api_socket)
@@ -15,7 +16,7 @@ int api_bindlisten(const char *api_socket)
     int fd;
     struct sockaddr_un addr;
     unlink(api_socket); /* avoid EADDRINUSE */
-    if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0) {
+    if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0)) < 0) {
         perror("api_bindlisten: socket");
         goto cleanup_and_fail;
     }
@@ -91,7 +92,7 @@ void api_ctx_free(struct api_ctx *ctx)
   Handler for add_hostfwd.
   e.g. {"execute": "add_hostfwd", "arguments": {"proto": "tcp", "host_addr":
   "0.0.0.0", "host_port": 8080, "guest_addr": "10.0.2.100", "guest_port": 80}}
-  This function returns the return value of write(2), not the return value of
+  This function returns the response write result, not the return value of
   slirp_add_hostfwd().
  */
 static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
@@ -118,7 +119,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
     if (fwd->is_udp == -1) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "bad arguments.proto\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         g_free(fwd);
         goto finish;
     }
@@ -128,7 +129,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
     if (inet_pton(AF_INET, host_addr_s, &fwd->host_addr) != 1) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "bad arguments.host_addr\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         g_free(fwd);
         goto finish;
     }
@@ -136,7 +137,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
     if (fwd->host_port == 0) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "bad arguments.host_port\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         g_free(fwd);
         goto finish;
     }
@@ -146,7 +147,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
     } else if (inet_pton(AF_INET, guest_addr_s, &fwd->guest_addr) != 1) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "bad arguments.guest_addr\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         g_free(fwd);
         goto finish;
     }
@@ -155,7 +156,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
     if (fwd->guest_port == 0) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "bad arguments.guest_port\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         g_free(fwd);
         goto finish;
     }
@@ -163,7 +164,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
                           fwd->guest_addr, fwd->guest_port) < 0) {
         const char *err = "{\"error\":{\"desc\":\"bad request: add_hostfwd: "
                           "slirp_add_hostfwd failed\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         g_free(fwd);
         goto finish;
     }
@@ -175,7 +176,7 @@ static int api_handle_req_add_hostfwd(Slirp *slirp, int fd, struct api_ctx *ctx,
         fprintf(stderr, "fatal: unexpected id=%d\n", fwd->id);
         exit(EXIT_FAILURE);
     }
-    wrc = write(fd, idbuf, strlen(idbuf));
+    wrc = api_write_response(fd, idbuf, strlen(idbuf));
 finish:
     return wrc;
 }
@@ -228,7 +229,7 @@ static int api_handle_req_list_hostfwd(Slirp *slirp, int fd,
                    entries_array);
     json_object_set_value(root_object, "entries", entries_value);
     serialized_string = json_serialize_to_string(root_value);
-    wrc = write(fd, serialized_string, strlen(serialized_string));
+    wrc = api_write_response(fd, serialized_string, strlen(serialized_string));
     json_free_serialized_string(serialized_string);
     json_value_free(root_value);
     return wrc;
@@ -256,7 +257,7 @@ static int api_handle_req_remove_hostfwd(Slirp *slirp, int fd,
     if (found == NULL) {
         const char *err = "{\"error\":{\"desc\":\"bad request: remove_hostfwd: "
                           "bad arguments.id\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
     } else {
         struct api_hostfwd *fwd = found->data;
         const char *api_ok = "{\"return\":{}}";
@@ -264,11 +265,11 @@ static int api_handle_req_remove_hostfwd(Slirp *slirp, int fd,
                                  fwd->host_port) < 0) {
             const char *err = "{\"error\":{\"desc\":\"bad request: "
                               "remove_hostfwd: slirp_remove_hostfwd failed\"}}";
-            wrc = write(fd, err, strlen(err));
+            wrc = api_write_response(fd, err, strlen(err));
         } else {
             ctx->hostfwds = g_list_remove(ctx->hostfwds, fwd);
             g_free(fwd);
-            wrc = write(fd, api_ok, strlen(api_ok));
+            wrc = api_write_response(fd, api_ok, strlen(api_ok));
         }
     }
     return wrc;
@@ -283,20 +284,20 @@ static int api_handle_req(Slirp *slirp, int fd, struct api_ctx *ctx)
     if ((jv = json_parse_string((const char *)ctx->buf)) == NULL) {
         const char *err =
             "{\"error\":{\"desc\":\"bad request: cannot parse JSON\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         goto finish;
     }
     if ((jo = json_object(jv)) == NULL) {
         const char *err =
             "{\"error\":{\"desc\":\"bad request: json_object() failed\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         goto finish;
     }
     /* TODO: json_validate */
     if ((execute = json_object_get_string(jo, "execute")) == NULL) {
         const char *err =
             "{\"error\":{\"desc\":\"bad request: no execute found\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         goto finish;
     }
     if ((strcmp(execute, "add_hostfwd")) == 0) {
@@ -308,7 +309,7 @@ static int api_handle_req(Slirp *slirp, int fd, struct api_ctx *ctx)
     } else {
         const char *err =
             "{\"error\":{\"desc\":\"bad request: unknown execute\"}}";
-        wrc = write(fd, err, strlen(err));
+        wrc = api_write_response(fd, err, strlen(err));
         goto finish;
     }
 finish:
@@ -319,8 +320,8 @@ finish:
 }
 
 /*
-  API handler.
-  This function returns the return value of either read(2) or write(2).
+  API handler. One bounded EOF-framed request per accepted client; the API
+  remains synchronous, but receive and response writes each have a deadline.
  */
 int api_handler(Slirp *slirp, int listenfd, struct api_ctx *ctx)
 {
@@ -328,29 +329,37 @@ int api_handler(Slirp *slirp, int listenfd, struct api_ctx *ctx)
     socklen_t addrlen = sizeof(struct sockaddr_un);
     int fd;
     int rc = 0, wrc = 0;
-    ssize_t len;
+    const char *err = NULL;
     memset(&addr, 0, sizeof(addr));
     if ((fd = accept(listenfd, (struct sockaddr *)&addr, &addrlen)) < 0) {
         perror("api_handler: accept");
         return -1;
     }
-    if ((len = read(fd, ctx->buf, ctx->buflen)) < 0) {
-        perror("api_handler: read");
-        rc = len;
-        goto finish;
-    }
-    if (len == ctx->buflen) {
-        const char *err =
-            "{\"error\":{\"desc\":\"bad request: too large message\"}}";
-        fprintf(stderr, "api_handler: too large message (>= %ld bytes)\n", len);
-        wrc = write(fd, err, strlen(err));
+    switch (api_read_request(fd, ctx->buf, ctx->buflen)) {
+    case API_READ_OK:
+        fprintf(stderr, "api_handler: got request\n");
+        wrc = api_handle_req(slirp, fd, ctx);
+        break;
+    case API_READ_TOO_LARGE:
+        err = "{\"error\":{\"desc\":\"bad request: too large message\"}}";
         rc = -1;
-        goto finish;
+        break;
+    case API_READ_TIMEOUT:
+        err = "{\"error\":{\"desc\":\"bad request: request timeout\"}}";
+        rc = -1;
+        break;
+    case API_READ_INVALID:
+        err = "{\"error\":{\"desc\":\"bad request: cannot parse JSON\"}}";
+        rc = -1;
+        break;
+    case API_READ_ERROR:
+        perror("api_handler: read");
+        rc = -1;
+        break;
     }
-    ctx->buf[len] = 0;
-    fprintf(stderr, "api_handler: got request: %s\n", ctx->buf);
-    wrc = api_handle_req(slirp, fd, ctx);
-finish:
+    if (err != NULL) {
+        wrc = api_write_response(fd, err, strlen(err));
+    }
     shutdown(fd, SHUT_RDWR);
     if (rc == 0 && wrc != 0) {
         rc = wrc;
