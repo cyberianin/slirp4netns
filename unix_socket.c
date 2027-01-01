@@ -62,12 +62,14 @@ int unix_socket_bindlisten(const char *path, int type,
     char parent[sizeof(addr.sun_path)];
     struct stat dir, actual, owned, named;
     const char *name;
+    size_t path_len;
     int fd = -1, saved;
     if (path == NULL || path[0] == '\0') {
         errno = EINVAL;
         return -1;
     }
-    if (strlen(path) >= sizeof(addr.sun_path)) {
+    path_len = strlen(path);
+    if (path_len >= sizeof(addr.sun_path)) {
         errno = ENAMETOOLONG;
         return -1;
     }
@@ -96,7 +98,7 @@ int unix_socket_bindlisten(const char *path, int type,
             errno = EACCES;
             goto fail;
         }
-        strcpy(owner->name, name);
+        memcpy(owner->name, name, path_len - (size_t)(name - path) + 1);
         if (fstatat(owner->dirfd, owner->name, &named, AT_SYMLINK_NOFOLLOW) ==
             0) {
             errno = EADDRINUSE;
@@ -108,7 +110,7 @@ int unix_socket_bindlisten(const char *path, int type,
     fd = socket(AF_UNIX, type, 0);
     if (fd < 0)
         goto fail;
-    strcpy(addr.sun_path, path);
+    memcpy(addr.sun_path, path, path_len + 1);
     /* bind itself refuses every existing pathname, including stale sockets. */
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
         goto fail;
